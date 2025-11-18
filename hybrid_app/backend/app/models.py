@@ -1,10 +1,29 @@
 """Pydantic models shared by the backend, Electron shell, and KiCad plugin."""
 from __future__ import annotations
 
+from __future__ import annotations
+
 from datetime import datetime
+from enum import Enum
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+
+class AgentStage(str, Enum):
+    """Enumerates the major orchestration stages borrowed from Circuitron."""
+
+    PLANNING = "planning"
+    VALIDATION = "validation"
+    RUNTIME = "runtime"
+    ERC = "erc"
+
+
+class FileDelta(BaseModel):
+    """Represents a single generated or updated file."""
+
+    path: str
+    contents: str = Field(..., description="Full text contents for deterministic diffing")
 
 
 class AgentRequest(BaseModel):
@@ -24,9 +43,10 @@ class AgentResponse(BaseModel):
     project_id: str
     message: str = Field(..., description="Agent-authored response rendered in the UI")
     updated_at: datetime = Field(default_factory=datetime.utcnow)
-    changed_files: list[str] = Field(
+    stage: AgentStage = Field(default=AgentStage.PLANNING)
+    changed_files: list[FileDelta] = Field(
         default_factory=list,
-        description="Relative file paths produced by the SKiDL sandbox run",
+        description="Generated assets captured via Docker snapshotting",
     )
 
 
@@ -59,3 +79,13 @@ class ProjectSnapshot(BaseModel):
     project_id: str
     deltas: list[PluginEvent]
     files: dict[str, str]
+    agent_history: list[AgentResponse]
+
+
+class ProjectEvent(BaseModel):
+    """SSE payload broadcast to both the Electron UI and KiCad plugin."""
+
+    project_id: str
+    source: Literal["agent", "plugin"]
+    payload: dict[str, Any]
+    ts: datetime = Field(default_factory=datetime.utcnow)

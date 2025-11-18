@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Hybrid Agent Console</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 0;
+        padding: 1rem;
+        background: #0f172a;
+        color: #f8fafc;
+      }
+      main {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 1rem;
+      }
+      textarea {
+        width: 100%;
+        min-height: 120px;
+        padding: 0.5rem;
+        font-size: 1rem;
+      }
+      button {
+        margin-top: 0.5rem;
+        padding: 0.5rem 1rem;
+        font-size: 1rem;
+      }
+      #log {
+        background: #1e293b;
+        border-radius: 0.5rem;
+        padding: 1rem;
+        max-height: 60vh;
+        overflow-y: auto;
+      }
+      .log-entry {
+        margin-bottom: 0.5rem;
+        word-break: break-word;
+      }
+      ul {
+        list-style: none;
+        padding: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section>
+        <h1>Agent prompt</h1>
+        <form>
+          <textarea id="prompt-input" placeholder="Describe the next PCB edit..."></textarea>
+          <button type="submit">Send to FastAPI</button>
+        </form>
+        <h2>Agent history</h2>
+        <ul id="history"></ul>
+      </section>
+      <section>
+        <h1>Realtime events</h1>
+        <div id="log"></div>
+      </section>
+    </main>
+    <script src="./index.js"></script>
+  </body>
+</html>

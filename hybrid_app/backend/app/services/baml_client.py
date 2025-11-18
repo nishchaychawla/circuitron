@@ -4,7 +4,7 @@ from __future__ import annotations
 import inspect
 from typing import Any, Awaitable, Callable, Protocol
 
-from ..models import AgentRequest, AgentResponse
+from ..models import AgentRequest, AgentResponse, AgentStage, FileDelta
 
 try:  # pragma: no cover - optional dependency
     from baml_client import client as default_baml_client
@@ -39,8 +39,26 @@ class BamlLLMClient:
             message = await result  # type: ignore[assignment]
         else:
             message = result
-        changed_files = request.context_snapshot.get("changed_files", []) if request.context_snapshot else []
-        return AgentResponse(project_id=request.project_id, message=str(message), changed_files=list(changed_files))
+        normalized = self._normalize_output(message)
+        return AgentResponse(
+            project_id=request.project_id,
+            message=normalized["message"],
+            stage=normalized["stage"],
+            changed_files=normalized["files"],
+        )
+
+    def _normalize_output(self, raw: object) -> dict[str, object]:
+        if isinstance(raw, AgentResponse):
+            return {
+                "message": raw.message,
+                "stage": raw.stage,
+                "files": raw.changed_files,
+            }
+        if isinstance(raw, dict):
+            files = [FileDelta(**item) for item in raw.get("files", [])]
+            stage = AgentStage(raw.get("stage", AgentStage.PLANNING))
+            return {"message": str(raw.get("message", "")), "stage": stage, "files": files}
+        return {"message": str(raw), "stage": AgentStage.PLANNING, "files": []}
 
     def _resolve_workflow(self) -> WorkflowCallable:
         try:

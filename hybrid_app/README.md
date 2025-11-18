@@ -1,68 +1,130 @@
 # Hybrid Electron + FastAPI + KiCad Reference Codebase
 
-This folder packages a reusable blueprint for building a two-way, agentic PCB design experience that combines:
-
-* **Electron desktop UI** – drives the multi-agent workflow, surfaces natural-language corrections, and keeps humans in the loop.
-* **FastAPI backend** – orchestrates BAML-powered agents, manages shared project state, and bridges IPC between the desktop shell and KiCad.
-* **KiCad action plugin** – streams schematic/PCB deltas back to the backend and receives incremental updates generated in the sandboxed flow.
-
-The implementation borrows the battle-tested concepts from Circuitron (agent stages, Docker-isolated SKiDL execution, MCP-backed RAG) but reshapes them into a hybrid desktop + plugin-friendly stack.
-
-## Repository layout
+This folder contains a full working stack that reuses Circuitron's agentic concepts
+but reimagines the interface as a native Electron shell powered by a FastAPI
+backend, BoundaryML's BAML workflows, and a KiCad action plugin that keeps the
+PCB editor in lockstep with the agent state.
 
 ```
 hybrid_app/
-├── README.md                     # You are here
-├── backend/                      # FastAPI + BAML orchestration layer
-│   ├── app/
-│   │   ├── main.py               # FastAPI factory + router wiring
-│   │   ├── models.py             # Pydantic contracts shared across transports
-│   │   ├── dependencies.py       # IoC container for services/state
-│   │   └── services/
-│   │       ├── baml_client.py    # Thin wrapper around BoundaryML BAML workflows
-│   │       ├── ipc.py            # Helpers for translating plugin deltas
-│   │       └── state_store.py    # In-memory project + diff tracking
-│   ├── routers/                  # Grouped API routes (LLM + sync)
-│   └── tests/                    # pytest coverage for the backend HTTP surface
-├── electron_app/                 # Minimal Electron + React shell
-│   ├── package.json
-│   ├── tsconfig.json
-│   └── src/
-│       ├── main/index.ts        # Electron main process, IPC wiring
-│       ├── preload/index.ts     # Secure bridge exposed to renderer
-│       └── renderer/App.tsx     # Example React UI that calls the backend
-└── kicad_plugin/
-    └── agent_sync.py            # KiCad action plugin that publishes events via IPC
+├── README.md
+├── backend/
+│   ├── app/                # FastAPI + asyncio orchestration layer
+│   ├── baml/               # Authoritative BAML prompts and client definitions
+│   └── tests/              # pytest coverage for the backend
+├── electron_app/           # Electron + TypeScript UI shell
+└── kicad_plugin/           # KiCad ActionPlugin for bidirectional sync
 ```
 
-## End-to-end flow
+## How the pieces interact
 
-1. **User prompt** is typed into the Electron UI. The renderer forwards it through the preload bridge to the FastAPI backend.
-2. **FastAPI** accepts the request, stores/update project context via `StateStore`, and calls the configured **BAML workflow** (see `baml_client.py`) to run the agent chain inspired by Circuitron’s pipeline.
-3. The backend **persists incremental deltas** (container-generated artifacts, plugin-originated edits) so it can stream concise patches back to both the UI and KiCad.
-4. A **KiCad action plugin** (`kicad_plugin/agent_sync.py`) runs inside the KiCad Python console. It publishes schematic/PCB events to the backend and subscribes to websocket pushes for agent-authored updates.
-5. The desktop shell renders real-time status (planning, validation, runtime, ERC) while letting engineers approve/deny corrections—all without reloading the entire board every cycle.
+1. **Electron renderer** captures the user's natural-language intent, relays it
+over IPC to the FastAPI backend, and subscribes to server-sent events (SSE) for
+live status updates.
+2. **FastAPI backend** merges the latest Docker/KiCad deltas into a
+thread-safe `StateStore`, enriches the prompt context, and executes the BAML
+workflow asynchronously so UI and KiCad clients never block.
+3. **BAML workflow** (`backend/baml/agentic_pcb.baml`) defines a strongly typed
+`PlannerStep` function that emits the same `FileDelta` schema consumed inside
+`services/state_store.py`. The file closely follows the official BAML syntax
+from the [client configuration docs](https://docs.boundaryml.com/docs/snippets/clients/overview).
+4. **KiCad action plugin** (`kicad_plugin/agent_sync.py`) packages the official
+`pcbnew.ActionPlugin` interface. It reports board edits back to the backend via
+HTTP and listens to SSE so that human edits and agent updates stay consistent.
 
-## Development workflow
+## Backend quick start
 
-1. **Start dependencies** – Run the MCP + Supabase + Neo4j stack exactly as described in the main README so the backend can reuse the same RAG context.
-2. **Backend** – `uvicorn hybrid_app.backend.app.main:app --reload`.
-3. **Electron shell** – `cd hybrid_app/electron_app && npm install && npm run dev`.
-4. **KiCad plugin** – Copy `kicad_plugin/agent_sync.py` into your KiCad user plugin directory (usually `~/.local/share/kicad/7.0/scripting/plugins/`). Configure the backend URL in the plugin constants and restart KiCad to enable it.
+```bash
+# 1. Install python deps for the main repo plus FastAPI + SSE helpers
+pip install -e . fastapi uvicorn sse-starlette pydantic
+
+# 2. Generate the BAML client (see below) so baml_client is importable
+cd hybrid_app/backend && baml generate
+
+# 3. Start the FastAPI server with auto-reload
+env PYTHONPATH=/workspace/circuitron \
+  uvicorn hybrid_app.backend.app.main:app --reload
+```
+
+The backend exposes:
+
+- `POST /api/llm/plan` – triggers the BAML workflow through
+  `AgentOrchestrator.handle_request` and persists deterministic file diffs.
+- `GET /api/llm/projects/{id}/history` – returns every `AgentResponse` the UI may
+  need to render timelines.
+- `POST /api/sync/events` – ingestion endpoint used by the KiCad plugin.
+- `GET /api/sync/projects/{id}` – debugging snapshot for QA.
+- `GET /api/sync/projects/{id}/stream` – SSE endpoint consumed by both the
+  Electron shell and the plugin for realtime updates.
+
+### Event-driven state management
+
+`services/state_store.py` relies exclusively on `asyncio.Lock`,
+`asyncio.Queue`, and hashed file contents to mirror Circuitron's deterministic
+snapshotting strategy while enabling high-frequency plugin events. Subscribers
+(electron UI, KiCad plugin, or tests) receive uniform `ProjectEvent` payloads
+that identify whether the source was an agent run or a plugin action.
+
+## BAML workflow generation
+
+The repo ships with real `.baml` files so you can run the official
+[`baml generate`](https://docs.boundaryml.com/guide/installation-language/python)
+command without inventing any syntax:
+
+1. Install the CLI (`pip install baml-py` or download from the BoundaryML
+   GitHub release page).
+2. From `hybrid_app/backend`, run `baml init python` once so the CLI installs its
+   toolchain.
+3. Run `baml generate --project baml/baml_project.yaml`. This command compiles
+   `agentic_pcb.baml` plus `clients.baml` and creates a type-safe `baml_client`
+   package at the repo root, which `services/baml_client.py` imports.
+
+The generated client exposes the `AgenticPCBPlanner` workflow defined in
+`agentic_pcb.baml`, ensuring the Python backend, Electron shell, and KiCad
+plugin consume the same schema without handwritten glue code.
+
+## Electron shell
+
+The desktop app lives in `electron_app/` and uses plain TypeScript with Electron
+APIs (no framework lock-in). The important files are:
+
+- `src/main/index.ts` – boots the main process, sets up IPC handlers, and proxies
+  HTTP calls to FastAPI.
+- `src/preload/index.ts` – exposes a safe `window.hybridApi` bridge that the
+  renderer uses to plan actions and subscribe to SSE streams.
+- `src/renderer/index.ts` – minimal UI that renders responses and state hashes.
+
+To run the app during development:
+
+```bash
+cd hybrid_app/electron_app
+npm install
+npm run dev
+```
+
+The `dev` script compiles the TypeScript sources with `tsc --watch`, copies the
+renderer HTML to `dist/`, waits for compilation, and finally starts Electron.
+All backend URLs are configurable through `ELECTRON_BACKEND_URL` so you can
+point the UI at a remote FastAPI instance if needed.
+
+## KiCad action plugin
+
+`kicad_plugin/agent_sync.py` follows KiCad's documented `pcbnew.ActionPlugin`
+interface. When the user triggers the plugin, it serializes the currently open
+board (`pcbnew.GetBoard()`), posts a structured `PluginEvent` payload to
+`/api/sync/events`, and spawns a background thread that listens to the backend's
+SSE endpoint using the standard-library `sseclient` helper. Any agent-originated
+`ProjectEvent` causes the plugin to reload modified files or display Rich-style
+notifications inside KiCad's console, ensuring state parity with the Electron UI.
 
 ## Testing
 
-Run backend tests from the repo root (they are included in the global pytest discovery scope):
+The backend ships with pytest coverage under `backend/tests/`.
 
+```bash
+PYTHONPATH=/workspace/circuitron pytest -q hybrid_app/backend/tests
 ```
-pytest -q hybrid_app/backend/tests
-```
 
-The provided tests cover the LLM planning route and the IPC sync surface to guarantee that state mutations remain deterministic. Extend these tests as you implement more endpoints or plug in additional agents.
-
-## Next steps
-
-* Swap the placeholder UI with your production Electron interface (or reuse the React component as a starter template).
-* Extend the BAML workflow definitions to mirror each Circuitron agent (planner, plan editor, validator, runtime corrector, ERC handler) and expose granular status updates to the desktop shell.
-* Replace the in-memory `StateStore` with a persistent event store (Postgres or LiteFS) so multiple collaborators or future sessions can pick up the same project context.
-* Wire the plugin IPC helpers into your Docker-isolated SKiDL execution so KiCad only reloads modified files, not entire projects, mirroring Circuitron’s hashed-diff approach.
+These tests exercise the `AgentOrchestrator`, the asyncio-aware `StateStore`,
+and the HTTP routes to guarantee real FastAPI and BAML components interoperate
+reliably.

@@ -1,0 +1,9 @@
+name: hybrid-agent-stack
+language: python
+includes:
+  - ./agentic_pcb.baml
+  - ./clients.baml
+codegen:
+  python:
+    package: baml_client
+    output_dir: ../../..

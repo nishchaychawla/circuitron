@@ -1,5 +1,23 @@
 # Circuitron Changelog (collab_progress index)
 
+## Hybrid agent stack upgrade
+- Date: 2025-11-18
+- Time (UTC): 17:00Z
+- Branch/PR: main
+- Files Changed (high level): hybrid_app/backend, hybrid_app/electron_app, hybrid_app/kicad_plugin, docs, deps
+- Details: See collab_progress/hybrid-agent-stack-upgrade-18-11-2025.md
+- Verification: `PYTHONPATH=/workspace/circuitron pytest -q hybrid_app/backend/tests`
+- Notes: FastAPI still emits `on_event` deprecation warnings; follow-up will migrate to lifespan hooks.
+
+### Reference: Hybrid Electron/FastAPI/KiCad blueprint
+- Date: 2025-10-08
+- Time (UTC): 12:00Z
+- Branch/PR: main
+- Files Changed (high level): hybrid_app backend/ui/plugin scaffolding, docs
+- Details: See collab_progress/hybrid-agent-blueprint-10-08-2025.md
+- Verification: `PYTHONPATH=/workspace/circuitron pytest -q hybrid_app/backend/tests`
+- Notes: FastAPI dependency installation blocked in sandbox; using bundled stub.
+
 ## Purpose
 - This file is the single, ordered index of all progress notes under collab_progress.
 - It makes recent changes easy to find and links each entry to the detailed Markdown note(s).
